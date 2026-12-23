@@ -1,0 +1,4 @@
+# 仓库和工作区都用 LF；Windows 批处理文件用 CRLF
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.mp4 binary

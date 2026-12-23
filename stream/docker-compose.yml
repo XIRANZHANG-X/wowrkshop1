@@ -1,0 +1,49 @@
+# 启动：docker compose -f stream/docker-compose.yml up -d     停止：把 up -d 换成 down
+name: mini-recsys
+
+x-flink: &flink
+  image: flink:2.3.1
+  environment:
+    FLINK_PROPERTIES: |
+      jobmanager.rpc.address: jobmanager
+      taskmanager.numberOfTaskSlots: 12
+      taskmanager.memory.process.size: 3g
+      jobmanager.memory.process.size: 1200m
+  volumes:
+    - ./lib/flink-sql-connector-kafka-5.1.0-2.3.jar:/opt/flink/lib/flink-sql-connector-kafka.jar:ro
+    - ./build:/opt/build:ro
+
+services:
+  kafka:
+    image: apache/kafka:4.4.0
+    ports: ["127.0.0.1:9092:9092"]
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:29093
+      KAFKA_LISTENERS: HOST://:9092,DOCKER://:19092,CONTROLLER://:29093
+      # 本机程序连 127.0.0.1:9092，容器里的 Flink 连 kafka:19092
+      KAFKA_ADVERTISED_LISTENERS: HOST://127.0.0.1:9092,DOCKER://kafka:19092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: HOST:PLAINTEXT,DOCKER:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: DOCKER
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      # 回放的是 2022 年的日志，消息时间戳用发送时间，否则会被当成过期数据删掉
+      KAFKA_LOG_MESSAGE_TIMESTAMP_TYPE: LogAppendTime
+
+  redis:
+    image: redis:8.6-alpine
+    ports: ["127.0.0.1:6379:6379"]
+
+  jobmanager:
+    <<: *flink
+    command: jobmanager
+    ports: ["127.0.0.1:8081:8081"]
+
+  taskmanager:
+    <<: *flink
+    command: taskmanager
+    depends_on: [jobmanager]

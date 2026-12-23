@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>短视频实时推荐系统</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body data-view="board">
+<header>
+  <h1>短视频实时推荐系统</h1>
+  <nav aria-label="页面">
+    <button data-go="board">看板</button><button data-go="split">看板 + 手机</button>
+  </nav>
+  <label class="slow"><input type="checkbox" id="slow"> 慢放每一步</label>
+  <span id="link" role="status">正在连接…</span>
+</header>
+<main>
+  <section class="left">
+    <div class="kpis" id="kpis"></div>
+
+    <div class="panel only-board" id="map">
+      <h2>一次操作会走两条路</h2>
+      <div class="lane"><b>快路径<small>更新用户兴趣</small></b><ol id="fast"></ol></div>
+      <div class="lane"><b>慢路径<small>更新模型</small></b><ol id="slowlane"></ol></div>
+    </div>
+
+    <div class="panel only-split">
+      <div class="head"><h2>手机上刚发生的这一次</h2><span class="note" id="total">在右边的手机上划一下</span></div>
+      <ol class="stations" id="stations"></ol>
+    </div>
+
+    <div class="pair only-split">
+      <div class="panel">
+        <div class="head"><h2>排序结果</h2>
+          <div class="arch" id="arch" role="radiogroup" aria-label="推荐架构"></div></div>
+        <table id="ranking"><tbody></tbody></table>
+      </div>
+      <div class="panel detail">
+        <div class="head"><h2 id="detail-name"></h2>
+          <div class="tabs"><button data-tab="data">这次的数据</button><button data-tab="code">运行的代码</button></div></div>
+        <p class="note" id="detail-file"></p>
+        <pre id="detail" tabindex="0"></pre>
+      </div>
+    </div>
+
+    <div class="trio">
+      <div class="panel"><div class="head"><h2>五种架构 A/B 对比<small>模拟用户随机分组</small></h2>
+        <div class="tabs" id="metric" role="radiogroup" aria-label="比较的指标"><button data-metric="long_view" role="radio">长播率</button><button data-metric="seconds" role="radio">人均时长</button></div></div>
+        <div id="arms"></div><p class="note" id="verdict"></p></div>
+      <div class="panel"><h2>每秒曝光数<small>最近 3 分钟</small></h2><div id="line"></div></div>
+      <div class="panel only-board"><h2>此刻最热<small>最近 5 分钟长播率</small></h2><ol id="hot"></ol></div>
+      <div class="panel only-split"><h2>系统眼中的这个用户<small>长播过的类目</small></h2><div id="interest"></div></div>
+    </div>
+  </section>
+
+  <aside class="right">
+    <div class="phone" id="phone">
+      <canvas id="screen"></canvas><video id="clip" muted playsinline loop hidden></video>
+      <div class="top"><span id="who"></span></div>
+      <button class="like" id="like" aria-label="点赞" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21S4 15.600 2.500 11C1.300 7.300 3.600 4 7 4c2.100 0 3.900 1.200 5 3 1.100-1.800 2.900-3 5-3 3.400 0 5.700 3.300 4.500 7C20 15.600 12 21 12 21z"/></svg></button>
+      <div class="caption"><span class="tag" id="tag"></span><p id="title"></p><small id="why"></small></div>
+      <div class="bar"><i id="bar"></i></div><span class="time" id="time"></span>
+    </div>
+    <div class="controls">
+      <button id="next" class="main">下一条 ↓</button>
+      <button id="auto" aria-pressed="false">让他自动刷</button>
+      <button id="fresh">换新用户</button>
+      <label>模拟用户 <select id="persona"></select></label>
+    </div>
+    <p class="note" id="credit"></p>
+  </aside>
+</main>
+<div id="tip" hidden></div>
+<script src="/static/scenes.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

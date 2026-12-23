@@ -1,0 +1,14 @@
+# 用法见 README.md。PyTorch 用 CUDA 12.8 版（RTX 50 系列需要）
+--extra-index-url https://download.pytorch.org/whl/cu128
+torch==2.9.1+cu128
+torch-rechub==1.0.1
+pandas
+scipy
+scikit-learn
+confluent-kafka
+redis
+starlette
+uvicorn
+websockets
+imageio-ffmpeg
+faiss-cpu

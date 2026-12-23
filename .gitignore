@@ -1,0 +1,14 @@
+# 数据、数据库和训练好的模型：体积大，按 README 重新下载、生成
+data/
+# Flink 连接器：从 Maven Central 下载
+stream/lib/
+# 每次启动链路时由 src/stream.py 生成
+stream/build/
+# 自己放的视频画面
+web/videos/*.mp4
+
+__pycache__/
+*.pyc
+*.log
+.idea/
+.vscode/
