@@ -1,6 +1,6 @@
 """录一段保底视频：自动打开网页、操作手机、配字幕，存成 docs/demo.mp4。
 
-用法：先运行 .\\run src.live.server，等五种架构的数字积累几分钟，再在另一个终端运行 .\\run src.live.record
+用法：先运行 .\\run src.live.server，等五组的人数积累几分钟，再在另一个终端运行 .\\run src.live.record
 """
 import asyncio
 import base64
@@ -21,27 +21,33 @@ WIDTH, HEIGHT, FPS = 1440, 900, 15
 HELPERS = """
 window.say = text => { let e = document.getElementById('caption-bar');
   if (!e) { e = document.createElement('div'); e.id = 'caption-bar';
-    e.style.cssText = 'position:fixed;left:50%;top:3px;transform:translateX(-50%);background:#191919;color:#fff;font-size:19px;font-weight:600;padding:5px 20px;border-radius:8px;z-index:9;max-width:1000px;text-align:center';
+    e.style.cssText = 'position:fixed;left:50%;bottom:4px;transform:translateX(-50%);background:#fff;color:#151b28;font-size:20px;font-weight:700;padding:5px 22px;border-radius:8px;z-index:999;white-space:nowrap;box-shadow:0 2px 12px #0006';
     document.body.append(e); }
   e.textContent = text; e.hidden = !text; };
 window.watch = async seconds => { while (busy || watched < Math.min(seconds, now.seconds - .2)) await sleep(50); };
-window.reset = async who => { while (busy) await sleep(50); $('persona').value = who; await open(); await sleep(600); };
+window.until = async category => { for (let i = 0; i < 12 && now.category !== category; i++) { await watch(2); await next(); await sleep(300); } };
 """
 
 # 每一步：(字幕, 要执行的操作, 操作完停几秒)
 STEPS = [
-    ("系统正在运行：75 个模拟用户在刷视频，指标每秒更新", "", 6),
-    ("一次操作走两条路：快路径更新兴趣，慢路径更新模型", "", 7),
-    ("右边是一台手机。这是一个新用户，系统还不了解他", "$('persona').value='美食'; go('split'); await sleep(800);", 5),
-    ("慢放看一次：划走之后，后台发生了什么", "$('slow').checked=true; for (let i=0;i<12 && now.category!=='美食';i++){ $('slow').checked=false; await watch(2); await next(); await sleep(250);} $('slow').checked=true; await watch(24); await next();", 3),
-    ("他看完了一个美食视频，下一条马上变成美食", "", 5),
-    ("每一站都能点开，看到真实数据……", "$('s-flink').click(); await sleep(2500); $('s-redis').click();", 4),
-    ("……和正在运行的代码", "document.querySelector('[data-tab=code]').click(); await sleep(2500); $('s-flink').click();", 5),
-    ("正常速度：模拟用户自己刷", "document.querySelector('[data-tab=data]').click(); $('slow').checked=false; setAuto(true); await sleep(20000); setAuto(false); while (busy) await sleep(50);", 1),
-    ("再来一个新用户，用 DIN：看完第一个美食，前几名几乎全是美食", "await reset('美食'); for (let i=0;i<12 && now.category!=='美食';i++){ await watch(2); await next(); await sleep(300);} await watch(24); await next();", 5),
-    ("同一个用户，当场换成热门榜：排序不再照顾他的口味", "await pickArch('hot'); await sleep(800); await watch(20); await next();", 6),
-    ("再换回 DIN，又认得他了", "await pickArch('din'); await watch(4); await next();", 5),
-    ("回到看板：五种架构同时在线，直接比较长播率", "go('board');", 7),
+    ("一个新用户，系统还不了解他，只能推热门的和新的", "go('swipe');", 5),
+    ("他看完了一个美食视频，划走。下面一站一站看", "await until('美食'); setStep(true); await watch(24); next(); await sleep(1500);", 2),
+    ("行为先进 Kafka 排队：划走、长播、有效播放，排在同一条队里", "", 4),
+    ("Flink 把两条流接上：他看了什么，看了多久", "next();", 5),
+    ("Redis 记下他长播过的视频", "next();", 4),
+    ("召回：四路各挑一些，凑出候选", "next();", 5),
+    ("排序：DIN 给每个候选打分", "next();", 4),
+    ("重排：同一类最多连出两条，定下一条", "next();", 4),
+    ("下一条回到手机上，一圈约 40 毫秒", "next(); await sleep(800); setStep(false);", 4),
+    ("每一站都能点开，看这一次的数据和正在运行的代码", "$('s-flink').click(); await sleep(3000); document.querySelector('[data-tab=code]').click();", 4),
+    ("正常速度：让他自己刷", "closeDrawer(); setAuto(true); await sleep(15000); setAuto(false); while (busy) await sleep(50);", 1),
+    ("同一个人、同一批候选，换成热门榜，顺序马上变", "await sleep(500); await pickArch('hot');", 5),
+    ("再换回 DIN，又照顾他的口味了", "await pickArch('din');", 4),
+    ("75 个模拟用户同时在刷。每个点是一次观看，橙色的是刚才那个人", "go('learn');", 8),
+    ("等满 35 秒，答案才定下来，掉进训练样本", "", 8),
+    ("每 10 秒，模型用这一框样本更新一次", "", 10),
+    ("五种方法同时在线，比较长播率。横线是 95% 区间", "go('ab');", 7),
+    ("换成人均时长再看：区间重叠的，还分不出高低", "pickMetric('seconds');", 6),
 ]
 
 

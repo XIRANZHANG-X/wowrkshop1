@@ -1,3 +1,4 @@
+"use strict";
 // 每个类目一段示意动画，代替真实视频画面。s 是视频自己的随机数，让同类目的画面也各不相同。
 const TAU = Math.PI * 2;
 const circle = (c, x, y, r, color) => { c.fillStyle = color; c.beginPath(); c.arc(x, y, Math.max(r, 0), 0, TAU); c.fill(); };
@@ -114,12 +115,39 @@ const SCENES = {
   }],
 };
 
-function drawScene(canvas, category, seed, t) {
+function paint(c, w, h, category, seed, t) {
+  const scene = SCENES[category];
+  if (!scene) return;
+  c.fillStyle = scene[0]; c.fillRect(0, 0, w, h); scene[1](c, w, h, t, seed);
+}
+const seedOf = card => (card.video_id * 0.6180339) % 1;
+
+// 手机上正在播的画面，每一帧重画
+function drawScene(canvas, card, t) {
   const ratio = Math.min(devicePixelRatio || 1, 2), w = canvas.clientWidth, h = canvas.clientHeight;
   if (canvas.width !== Math.round(w * ratio)) canvas.width = Math.round(w * ratio);
   if (canvas.height !== Math.round(h * ratio)) canvas.height = Math.round(h * ratio);
-  const c = canvas.getContext("2d"), scene = SCENES[category];
+  const c = canvas.getContext("2d");
   c.setTransform(ratio, 0, 0, ratio, 0, 0);
-  if (!scene) return;
-  c.fillStyle = scene[0]; c.fillRect(0, 0, w, h); scene[1](c, w, h, t, seed);
+  paint(c, w, h, card.category, seedOf(card), t);
+}
+
+// 每个视频截一张小图。到处都用：Redis 的格子、候选、排序、75 台小手机。用法：<i class="shot v-视频编号">
+const POSE = { "运动": 1.1, "影视": 2.5, "喜剧": 1.9 };  // 截哪一刻好看
+const shots = {};
+function takeShots(pool) {
+  const w = 340, h = 604, small = .53, canvas = document.createElement("canvas"), c = canvas.getContext("2d"), sheet = el("style");
+  canvas.width = w * small; canvas.height = h * small;
+  for (const card of pool) {
+    c.setTransform(small, 0, 0, small, 0, 0);
+    paint(c, w, h, card.category, seedOf(card), (POSE[card.category] ?? .6) + seedOf(card) * .3);
+    shots[card.video_id] = canvas.toDataURL("image/webp", .86);
+    sheet.textContent += `.v-${card.video_id}{background-image:url(${shots[card.video_id]})}`;
+  }
+  document.head.append(sheet);
+}
+function shot(card, cls = "") {
+  const e = el("i", undefined, `shot v-${card.video_id} ${cls}`);
+  e.title = `${card.category}：${card.title}`;
+  return e;
 }

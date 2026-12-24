@@ -1,78 +1,115 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>短视频实时推荐系统</title>
+<link rel="stylesheet" href="/static/tokens.css">
 <link rel="stylesheet" href="/static/style.css">
+<script defer src="/static/scenes.js"></script>
+<script defer src="/static/draw.js"></script>
+<script defer src="/static/app.js"></script>
+<script defer src="/static/loop.js"></script>
+<script defer src="/static/learn.js"></script>
+<script defer src="/static/ab.js"></script>
 </head>
-<body data-view="board">
+<body data-view="swipe">
+<svg class="defs" aria-hidden="true">
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12c2.3-4.3 5.7-6.5 10-6.5s7.7 2.2 10 6.5c-2.3 4.3-5.7 6.5-10 6.5S4.3 16.3 2 12z"/><circle cx="12" cy="12" r="2.8"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3l2.7 5.7 6.3.8-4.6 4.3 1.2 6.2L12 17l-5.6 3 1.2-6.2L3 9.5l6.3-.8z"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20.3C6.3 16 3 12.9 3 9.2 3 6.5 5.1 4.5 7.6 4.5c1.8 0 3.4 1 4.4 2.6 1-1.6 2.6-2.6 4.4-2.6C18.9 4.5 21 6.5 21 9.2c0 3.7-3.3 6.8-9 11.1z"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 20V5M5.5 11.5L12 5l6.5 6.5"/></symbol>
+  <symbol id="i-code" viewBox="0 0 24 24"><path d="M8.5 7L3.5 12l5 5M15.5 7l5 5-5 5"/></symbol>
+  <symbol id="i-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path class="solid" d="M12 3.5a8.5 8.5 0 0 1 0 17z"/></symbol>
+</svg>
+
 <header>
   <h1>短视频实时推荐系统</h1>
-  <nav aria-label="页面">
-    <button data-go="board">看板</button><button data-go="split">看板 + 手机</button>
+  <nav class="tabs" aria-label="页面">
+    <button data-go="swipe">实时推荐</button><button data-go="learn">在线学习</button><button data-go="ab">A/B 实验</button>
   </nav>
-  <label class="slow"><input type="checkbox" id="slow"> 慢放每一步</label>
-  <span id="link" role="status">正在连接…</span>
+  <dl id="vitals"></dl>
+  <p id="link" role="status" hidden></p>
+  <button id="theme" aria-label="切换浅色和深色" data-tip="切换浅色和深色"><svg class="icon" aria-hidden="true"><use href="#i-theme"/></svg></button>
 </header>
+
 <main>
-  <section class="left">
-    <div class="kpis" id="kpis"></div>
-
-    <div class="panel only-board" id="map">
-      <h2>一次操作会走两条路</h2>
-      <div class="lane"><b>快路径<small>更新用户兴趣</small></b><ol id="fast"></ol></div>
-      <div class="lane"><b>慢路径<small>更新模型</small></b><ol id="slowlane"></ol></div>
+  <!-- 一个人：划一下，数据绕一圈，带回下一条视频 -->
+  <section class="scene" id="swipe" aria-label="实时推荐">
+    <svg id="track" aria-hidden="true"></svg>
+    <div class="who">
+      <select id="persona" aria-label="模拟用户的口味"></select>
+      <button id="fresh">换个人</button>
     </div>
-
-    <div class="panel only-split">
-      <div class="head"><h2>手机上刚发生的这一次</h2><span class="note" id="total">在右边的手机上划一下</span></div>
-      <ol class="stations" id="stations"></ol>
+    <div class="clock">
+      <p><b class="name">总耗时</b> <span class="value" id="total">—</span></p>
+      <div class="ruler" id="ruler"></div>
+      <span class="unit" id="unit">100 毫秒</span>
     </div>
-
-    <div class="pair only-split">
-      <div class="panel">
-        <div class="head"><h2>排序结果</h2>
-          <div class="arch" id="arch" role="radiogroup" aria-label="推荐架构"></div></div>
-        <table id="ranking"><tbody></tbody></table>
+    <div class="handset">
+      <div class="phone" id="phone">
+        <canvas id="screen"></canvas><video id="clip" muted playsinline loop hidden></video>
+        <div class="caption"><span class="tag" id="tag"></span><p id="title"></p></div>
+        <ul class="signals">
+          <li id="sig-click"><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg>有效播放</li>
+          <li id="sig-long_view"><svg class="icon" aria-hidden="true"><use href="#i-star"/></svg>长播</li>
+          <li id="sig-like"><button id="like" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg>点赞</button></li>
+        </ul>
+        <div class="bar"><i id="bar"></i></div><span class="time" id="time"></span>
       </div>
-      <div class="panel detail">
-        <div class="head"><h2 id="detail-name"></h2>
-          <div class="tabs"><button data-tab="data">这次的数据</button><button data-tab="code">运行的代码</button></div></div>
-        <p class="note" id="detail-file"></p>
-        <pre id="detail" tabindex="0"></pre>
+      <div class="controls">
+        <button id="next" class="primary">下一条</button>
+        <button id="auto" aria-pressed="false">自动刷</button>
+        <button id="step" aria-pressed="false" data-tip="点一次走一站，方便边看边讲">逐步</button>
       </div>
     </div>
-
-    <div class="trio">
-      <div class="panel"><div class="head"><h2>五种架构 A/B 对比<small>模拟用户随机分组</small></h2>
-        <div class="tabs" id="metric" role="radiogroup" aria-label="比较的指标"><button data-metric="long_view" role="radio">长播率</button><button data-metric="seconds" role="radio">人均时长</button></div></div>
-        <div id="arms"></div><p class="note" id="verdict"></p></div>
-      <div class="panel"><h2>每秒曝光数<small>最近 3 分钟</small></h2><div id="line"></div></div>
-      <div class="panel only-board"><h2>此刻最热<small>最近 5 分钟长播率</small></h2><ol id="hot"></ol></div>
-      <div class="panel only-split"><h2>系统眼中的这个用户<small>长播过的类目</small></h2><div id="interest"></div></div>
-    </div>
+    <div class="loop" id="loop"></div>
   </section>
 
-  <aside class="right">
-    <div class="phone" id="phone">
-      <canvas id="screen"></canvas><video id="clip" muted playsinline loop hidden></video>
-      <div class="top"><span id="who"></span></div>
-      <button class="like" id="like" aria-label="点赞" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21S4 15.600 2.500 11C1.300 7.300 3.600 4 7 4c2.100 0 3.900 1.200 5 3 1.100-1.800 2.900-3 5-3 3.400 0 5.700 3.300 4.500 7C20 15.600 12 21 12 21z"/></svg></button>
-      <div class="caption"><span class="tag" id="tag"></span><p id="title"></p><small id="why"></small></div>
-      <div class="bar"><i id="bar"></i></div><span class="time" id="time"></span>
+  <!-- 所有人：每次观看等 35 秒，变成一条训练样本，模型每 10 秒学一批 -->
+  <section class="scene" id="learn" aria-label="在线学习">
+    <div class="card people">
+      <p class="cap"><b class="name">模拟用户</b> <span class="value" id="people"></span></p>
+      <div class="crowd" id="crowd"></div>
     </div>
-    <div class="controls">
-      <button id="next" class="main">下一条 ↓</button>
-      <button id="auto" aria-pressed="false">让他自动刷</button>
-      <button id="fresh">换新用户</button>
-      <label>模拟用户 <select id="persona"></select></label>
+    <div class="card delta">
+      <div class="cap" id="cap-sample"><b class="name">等反馈</b><ul class="legend"><li class="yes">已长播</li><li class="no">还没有长播</li><li class="you">你</li></ul></div>
+      <div class="stream" id="stream"><span class="value" id="flag"></span></div>
+      <div class="models">
+        <div class="cap" id="cap-train"><b class="name">模型更新</b> <span class="value" id="version"></span></div>
+        <div class="nets" id="nets"></div>
+      </div>
+      <div class="bins">
+        <div class="cap" id="cap-batch"><b class="name">训练样本</b> <span class="value" id="batch"></span></div>
+        <div class="bin" id="bin-yes"></div><div class="bin" id="bin-no"></div>
+        <p class="bin-name"><b>长播</b> <span id="count-yes"></span></p><p class="bin-name"><b>没有长播</b> <span id="count-no"></span></p>
+      </div>
     </div>
-    <p class="note" id="credit"></p>
-  </aside>
+    <canvas id="river" aria-hidden="true"></canvas>
+    <span class="value" id="pace"></span>
+  </section>
+
+  <!-- 分成五组：同一批人，只换排序方法，看谁更留人 -->
+  <section class="scene" id="ab" aria-label="A/B 实验">
+    <div class="tabs" id="metric" role="radiogroup" aria-label="比较的指标">
+      <button data-metric="long_view" role="radio">长播率</button><button data-metric="seconds" role="radio">人均时长</button>
+    </div>
+    <p class="verdict" id="verdict"></p>
+    <div class="card arms" id="arms"></div>
+  </section>
 </main>
-<div id="tip" hidden></div>
-<script src="/static/scenes.js"></script>
-<script src="/static/app.js"></script>
+
+<footer>模拟用户的口味和习惯取自快手 KuaiRand 日志。视频标题和画面是示意，播放 <span id="speed">5</span> 倍速。</footer>
+
+<aside id="drawer" aria-labelledby="drawer-name" hidden>
+  <div class="drawer-head">
+    <h2 id="drawer-name"></h2>
+    <div class="tabs" role="radiogroup" aria-label="看什么"><button data-tab="data" role="radio">数据</button><button data-tab="code" role="radio">代码</button></div>
+    <button id="close">关闭</button>
+  </div>
+  <p id="drawer-file"></p>
+  <pre id="detail" tabindex="0"></pre>
+</aside>
+<div id="tip" role="tooltip" hidden></div>
 </body>
 </html>

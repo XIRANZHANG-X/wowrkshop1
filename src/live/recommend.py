@@ -15,6 +15,7 @@ from src.train import CUTOFF, DEVICE, MODEL_DIR, build
 
 ARCHITECTURES = {"hot": "热门榜", "cf": "协同过滤", "deepfm": "DeepFM", "din": "DIN", "mmoe": "MMoE 多目标"}
 DEEP = ["deepfm", "din", "mmoe"]
+CHANNELS = ("看了又看", "双塔召回", "实时热门", "新内容试探")  # 四路召回
 FUSION = (1, 1, 0.3)
 RECALL_EACH = 12
 TAB = 1
@@ -95,10 +96,8 @@ class Recommender:
         recent = [self.position[v] for v in history[-HISTORY:] if v in self.position]
         return self.similarity[recent].sum(axis=0) if recent else np.zeros(len(self.videos))
 
-    def recommend(self, arch, history, seen, hot, shown_count, hour, rng):
-        """给一个用户选下一条。history：长播过的视频；seen：最近刷到过的；都从旧到新。返回每一步的中间结果。"""
-        started = time.perf_counter()
-        # 1. 召回：几路各取一些，凑出候选
+    def recall(self, history, seen, hot, shown_count, rng):
+        """召回：四路各取一些，凑出候选。返回 {视频位置: 最先找到它的那一路}。"""
         blocked = {self.position[v] for v in seen[-20:]}
         free = np.array([i for i in range(len(self.videos)) if i not in blocked])
         channels = {}
@@ -112,18 +111,24 @@ class Recommender:
             take("双塔召回", self.two_tower(history))
         take("实时热门", hot)
         take("新内容试探", -shown_count + rng.random(len(hot)))
+        return channels
+
+    def rank(self, arch, channels, history, seen, hot, hour):
+        """排序和重排。channels 是召回的结果；换一个 arch，同一批候选就能用另一个模型重排一遍。"""
         candidates = np.array(list(channels))
-        recall_ms = (time.perf_counter() - started) * 1000
-        # 2. 排序
-        middle = time.perf_counter()
         score = self.scores(arch, [history], hot, hour)[0]
         ranked = candidates[np.argsort(-score[candidates], kind="stable")]
-        rank_ms = (time.perf_counter() - middle) * 1000
-        # 3. 重排：同一类目最多连着出 2 条
+        # 重排：同一类目最多连着出 2 条
         last = [self.category[self.position[v]] for v in seen[-2:]]
         final = next((i for i in ranked if not (len(last) == 2 and last[0] == last[1] == self.category[i])), ranked[0])
-        return {"index": int(final), "recall_ms": recall_ms, "rank_ms": rank_ms, "candidates": len(candidates),
-                "moved": bool(final != ranked[0]),
-                "channels": {n: sum(c == n for c in channels.values()) for n in ("看了又看", "双塔召回", "实时热门", "新内容试探")},
+        return {"index": int(final), "moved": bool(final != ranked[0]),
                 "ranking": [{"index": int(i), "score": float(score[i]), "channel": channels[int(i)], "chosen": bool(i == final)}
                             for i in ranked[:6]]}
+
+    def recommend(self, arch, history, seen, hot, shown_count, hour, rng):
+        """给一个用户选下一条。history：长播过的视频；seen：最近刷到过的；都从旧到新。返回每一步的中间结果。"""
+        started = time.perf_counter()
+        channels = self.recall(history, seen, hot, shown_count, rng)
+        middle = time.perf_counter()
+        step = self.rank(arch, channels, history, seen, hot, hour)
+        return {**step, "channels": channels, "recall_ms": (middle - started) * 1000, "rank_ms": (time.perf_counter() - middle) * 1000}

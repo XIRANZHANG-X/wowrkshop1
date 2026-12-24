@@ -1,5 +1,7 @@
 """演示系统的规则：反馈怎么算、融合怎么排、服务器怎么拒绝坏请求、SQL 模板填得对不对。"""
+import threading
 import unittest
+from collections import deque
 
 import numpy as np
 
@@ -11,6 +13,7 @@ from src.live.pool import MAX_SECONDS
 import pandas as pd
 
 from src.live.pool import CATEGORIES
+from src.live.recommend import CHANNELS, Recommender
 from src.live.simulator import MAX_VIEWS, PATIENCE, Habits, SimulatedUser, feedback_events
 
 
@@ -181,6 +184,83 @@ class DuplicateTest(unittest.TestCase):
         engine.save_action(row)
         engine.save_action(row)
         self.assertEqual(engine.redis["user:1:history"], [9])
+
+
+class RankAgainTest(unittest.TestCase):
+    """召回、排序、重排分得开：看板上换一个模型，要能拿同一批候选重排一遍。用一个只有 6 个视频的假推荐器。"""
+
+    def setUp(self):
+        r = self.r = Recommender.__new__(Recommender)
+        r.videos = np.arange(100, 106)
+        r.position = {int(v): i for i, v in enumerate(r.videos)}
+        r.category = np.array(["美食", "美食", "美食", "运动", "运动", "游戏"])
+        r.cf = lambda history: np.array([0, 3, 2, 0, 0, 0.0]) * bool(history)  # 没有历史就全是 0，和真的一样
+        r.two_tower = lambda history: np.array([0, 9, 0, 8, 0, 0.0])
+        scores = {"din": [.1, .9, .8, .3, .2, .0], "hot": [.0, .1, .2, .3, .8, .9]}
+        r.scores = lambda arch, histories, hot, hour: np.array([scores[arch]])
+
+    def test_candidate_is_credited_to_the_first_channel_that_found_it(self):
+        channels = self.r.recall([104], [], np.zeros(6), np.zeros(6), np.random.default_rng(0))
+        self.assertEqual(set(channels), set(range(6)))
+        self.assertEqual(channels[1], "看了又看")
+        self.assertTrue(set(channels.values()) <= set(CHANNELS))
+
+    def test_new_user_has_only_hot_and_new_videos(self):
+        channels = self.r.recall([], [], np.zeros(6), np.zeros(6), np.random.default_rng(0))
+        self.assertTrue(set(channels.values()) <= {"实时热门", "新内容试探"})
+
+    def test_same_candidates_ranked_by_another_model(self):
+        channels = {1: "看了又看", 3: "双塔召回", 5: "实时热门"}
+        din, hot = (self.r.rank(arch, channels, [], [], None, 12) for arch in ("din", "hot"))
+        self.assertEqual([x["index"] for x in din["ranking"]], [1, 3, 5])
+        self.assertEqual([x["index"] for x in hot["ranking"]], [5, 3, 1])
+        self.assertEqual([x["channel"] for x in hot["ranking"]], ["实时热门", "双塔召回", "看了又看"])
+        self.assertEqual((din["index"], hot["index"]), (1, 5))
+
+    def test_third_video_of_one_category_in_a_row_is_skipped(self):
+        channels = {1: "看了又看", 2: "看了又看", 3: "双塔召回"}
+        step = self.r.rank("din", channels, [], [100, 101], None, 12)
+        self.assertEqual((step["index"], step["moved"]), (3, True))
+        self.assertFalse(self.r.rank("din", channels, [], [103, 101], None, 12)["moved"])
+
+
+class DashboardTest(unittest.TestCase):
+    """看板"在线学习"那一页画的东西：等反馈的曝光、攒着的一批样本、每台手机正在放什么。"""
+
+    def setUp(self):
+        e = self.engine = Engine.__new__(Engine)
+        e.lock = threading.RLock()
+        e.undecided, e.waiting, e.pending, e.samples, e.to_learn = {}, {}, {}, deque(), []
+        e.delays = {"action": deque(), "sample": deque()}
+        e.save_action = lambda row: None
+
+    def action(self, exposure_id, event):
+        self.engine.on_action({"exposure_id": exposure_id, "user_id": 1, "video_id": 9, "event": event, "event_ms": 0})
+
+    def test_exposure_waits_for_its_label_until_the_sample_arrives(self):
+        e = self.engine
+        e.undecided = {7: [1000, 0], 8: [2000, 0]}
+        self.action(7, "click")
+        self.assertEqual([x[2] for x in e.undecided_list(now=5000)], [0, 0])  # 有效播放还不是长播
+        self.action(7, "long_view")
+        self.action(99, "long_view")  # 上一次运行留下的曝光，不认识就跳过
+        self.assertEqual(e.undecided_list(now=5000), [[7, 4000, 1], [8, 3000, 0]])
+        e.on_sample({"exposure_id": 7, "exposure_ms": 1000, "click": 1, "long_view": 1, "like": 0})
+        self.assertEqual([x[0] for x in e.undecided_list(now=5000)], [8])
+
+    def test_exposures_stuck_for_too_long_are_dropped(self):
+        """Flink 停掉以后样本出不来，曝光会越堆越多，太老的就不画了。"""
+        e = self.engine
+        e.undecided = {1: [0, 0], 2: [100_000, 0]}
+        e.drop_stuck(now=120_000)
+        self.assertEqual(list(e.undecided), [2])
+
+    def test_batch_counts_samples_and_long_views(self):
+        e = self.engine
+        for i, long_view in enumerate((1, 0, 0)):
+            e.pending[i] = ("din", 0, [], 12, True)
+            e.on_sample({"exposure_id": i, "exposure_ms": 0, "click": 1, "long_view": long_view, "like": 0})
+        self.assertEqual(e.batch(), {"n": 3, "long_view": 1})
 
 
 class PipelineTest(unittest.TestCase):

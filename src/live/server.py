@@ -24,8 +24,9 @@ from starlette.staticfiles import StaticFiles
 from src import stream
 from src.incremental import IncrementalTrainer
 from src.live import recommend
-from src.live.engine import PLAY_SPEED, Engine
+from src.live.engine import PLAY_SPEED, UPDATE_SECONDS, Engine
 from src.live.pool import CATEGORIES
+from src.live.simulator import LONG_VIEW_SECONDS, VALID_SECONDS
 
 WEB = Path("web")
 PORT = 8000
@@ -47,16 +48,16 @@ def python_step(source, start, end):
 
 def code():
     """看板上点每一站，显示的就是正在运行的那段代码，不是另写的示例。"""
-    pick, dedent = recommend.Recommender.recommend, inspect.cleandoc
+    dedent = inspect.cleandoc
     return {
-        "action": ["src/live/engine.py", dedent("\n" + inspect.getsource(Engine.send_feedback))],
-        "kafka": ["src/live/engine.py", dedent("\n" + inspect.getsource(Engine.produce))],
+        "kafka": ["src/live/engine.py", dedent("\n" + inspect.getsource(Engine.send_feedback)) + "\n\n" + dedent("\n" + inspect.getsource(Engine.produce))],
         "flink": ["stream/pipeline.sql", sql_section("快路径")],
         "redis": ["src/live/engine.py", dedent("\n" + inspect.getsource(Engine.save_action)) + "\n\n" + dedent("\n" + inspect.getsource(Engine.read_history))],
-        "recall": ["src/live/recommend.py", python_step(pick, "# 1. 召回", "# 2. 排序")],
+        "recall": ["src/live/recommend.py", dedent("\n" + inspect.getsource(recommend.Recommender.recall))],
         "rank": ["src/live/recommend.py", dedent("\n" + inspect.getsource(recommend.Recommender.scores))],
-        "show": ["src/live/recommend.py", python_step(pick, "# 3. 重排", "        return {")],
+        "show": ["src/live/recommend.py", python_step(recommend.Recommender.rank, "# 重排", "        return {")],
         "sample": ["stream/pipeline.sql", sql_section("慢路径")],
+        "batch": ["src/live/engine.py", dedent("\n" + inspect.getsource(Engine.on_sample))],
         "train": ["src/incremental.py", dedent("\n" + inspect.getsource(IncrementalTrainer.update))],
     }
 
@@ -99,8 +100,10 @@ async def index(request):
 
 async def info(request):
     clips = {int(p.stem): p.name for p in (WEB / "videos").glob("*.mp4") if p.stem.isdigit()}
-    return JSONResponse({"architectures": recommend.ARCHITECTURES, "categories": list(CATEGORIES.values()), "play_speed": PLAY_SPEED,
-                         "clips": clips, "code": code(), "wait_s": stream.LIVE["wait_s"]})
+    return JSONResponse({"architectures": recommend.ARCHITECTURES, "channels": recommend.CHANNELS, "categories": list(CATEGORIES.values()),
+                         "pool": [engine.card(i) for i in range(len(engine.r.videos))], "play_speed": PLAY_SPEED,
+                         "clips": clips, "code": code(), "wait_s": stream.LIVE["wait_s"], "update_s": UPDATE_SECONDS,
+                         "seconds": {"click": VALID_SECONDS, "long_view": LONG_VIEW_SECONDS}})
 
 
 async def start(request):
@@ -123,8 +126,7 @@ async def leave(request):
 
 async def switch(request):
     session, data = await body(request)
-    engine.sessions[known(session)]["user"]["arch"] = architecture(data)
-    return JSONResponse({"ok": True})
+    return JSONResponse(await run_in_threadpool(engine.switch, known(session), architecture(data)))
 
 
 async def simulate(request):
@@ -133,8 +135,9 @@ async def simulate(request):
 
 
 async def events(request):
-    """服务器推送（SSE）：手机的每一步立刻推，看板数字每秒推一次。"""
+    """服务器推送（SSE）：手机的每一步立刻推，看板数字每秒推一次。同学的手机上没有看板，就不推数字，省流量。"""
     session, seen = request.query_params.get("session", ""), engine.trace_id
+    dashboard = request.query_params.get("view") != "phone"
 
     async def push():
         nonlocal seen
@@ -144,7 +147,7 @@ async def events(request):
                 seen = item["id"]
                 if item["session"] == session:
                     yield f"event: trace\ndata: {json.dumps(item, ensure_ascii=False)}\n\n"
-            if tick % 20 == 0:
+            if dashboard and tick % 20 == 0:
                 yield f"event: state\ndata: {json.dumps(engine.state(), ensure_ascii=False)}\n\n"
             tick += 1
             await asyncio.sleep(0.05)

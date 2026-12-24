@@ -1,0 +1,74 @@
+/* 颜色、字号、间距都在这里改。浅色和深色是两套数值，名字相同，别的文件不用动。
+   颜色有固定含义：橙色只代表"你"，也就是手机上这个人和他这一次滑动；蓝色代表系统和所有人；其余都是灰。
+   设计：Hallmark · macrostructure: Map / Diagram · theme: custom */
+:root {
+  color-scheme: light;
+  --color-bg: oklch(96.7% 0.006 265);
+  --color-card: oklch(99.9% 0.001 265);
+  --color-well: oklch(96% 0.008 262);          /* 卡片里的凹槽 */
+  --color-line: oklch(91% 0.014 262);
+  --color-ink: oklch(22.3% 0.027 265);
+  --color-muted: oklch(49% 0.036 263);
+  --color-idle: oklch(62% 0.038 263);          /* 还没有结果的、没选中的 */
+  --color-me: oklch(64% 0.212 37);             /* 上面压白字时，字要大、要粗 */
+  --color-me-ink: oklch(54.5% 0.182 36);       /* 橙色的字和图标 */
+  --color-me-soft: oklch(96% 0.022 46);
+  --color-on-me: oklch(99.9% 0.001 265);
+  --color-all: oklch(55.7% 0.228 264);
+  --color-all-soft: oklch(94.6% 0.025 269);
+  --color-veil: oklch(15% 0.02 265 / 0.62);    /* 手机画面上压字的暗底 */
+  --color-on-video: oklch(99% 0.002 265);
+  --color-video-rail: oklch(99% 0.002 265 / 0.35);
+  --color-bezel: oklch(20% 0.02 265);
+  --shadow-card: 0 1px 2px oklch(30% 0.04 265 / 0.06);
+  --shadow-float: 0 1rem 3rem oklch(30% 0.05 265 / 0.16);
+
+  /* 数字和英文用 DIN 体，中文用思源黑体；没装就退回系统字体 */
+  --font-body: Bahnschrift, "DIN Alternate", "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  --font-code: Consolas, "Cascadia Mono", "Noto Sans SC", "Microsoft YaHei UI", monospace;
+
+  /* 名字比数字大一号并加粗，数字用常规字重 */
+  --text-note: 1rem;
+  --text-small: 1.125rem;
+  --text-value: 1.25rem;
+  --text-label: 1.4375rem;
+
+  --space-2xs: 0.25rem;
+  --space-xs: 0.5rem;
+  --space-sm: 0.75rem;
+  --space-md: 1rem;
+  --space-lg: 1.5rem;
+  --space-xl: 2.5rem;
+
+  --radius-card: 1rem;
+  --radius: 0.6rem;
+  --radius-small: 0.3rem;
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --dur-micro: 120ms;
+  --dur-short: 240ms;
+  --dur-long: 460ms;
+
+  --z-drawer: 200;
+  --z-tip: 600;
+}
+[data-theme="dark"] {
+  color-scheme: dark;
+  --color-bg: oklch(16% 0.02 266);
+  --color-card: oklch(21% 0.026 265);
+  --color-well: oklch(25.6% 0.032 264);
+  --color-line: oklch(32% 0.038 265);
+  --color-ink: oklch(95.7% 0.01 262);
+  --color-muted: oklch(76% 0.032 262);
+  --color-idle: oklch(62% 0.045 263);
+  --color-me: oklch(72.6% 0.178 43);
+  --color-me-ink: oklch(77% 0.148 45);
+  --color-me-soft: oklch(29% 0.05 41);
+  --color-on-me: oklch(18% 0.02 40);
+  --color-all: oklch(67.5% 0.172 264);
+  --color-all-soft: oklch(28% 0.066 266);
+  --color-bezel: oklch(36% 0.04 265);
+  --shadow-card: none;
+  --shadow-float: 0 1rem 3rem oklch(8% 0.02 265 / 0.6);
+}

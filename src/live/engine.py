@@ -14,7 +14,7 @@ from src import stream
 from src.ab import mean_interval, ratio_interval
 from src.dataset import HISTORY
 from src.incremental import IncrementalTrainer
-from src.live.recommend import ARCHITECTURES, DEEP, Recommender
+from src.live.recommend import ARCHITECTURES, CHANNELS, DEEP, Recommender
 from src.live.simulator import SimulatedUser, feedback_events
 from src.train import DEVICE
 
@@ -24,6 +24,7 @@ UPDATE_SECONDS = 10     # 每 10 秒用新样本更新一次模型
 SHORT, LONG = stream.LIVE["short_s"], stream.LIVE["long_s"]
 KPI_SECONDS = 60
 ARM_USERS = 2000        # 五组对比只看每组最近离开的 2000 个用户，模型一直在学，太早的不代表现在
+STUCK_SECONDS = 90      # 等反馈的曝光最多画 90 秒。正常约 38 秒就变成样本，超过说明 Flink 停了
 
 
 def clean(values):
@@ -45,13 +46,15 @@ class Engine:
         self.next_exposure = now_ms()       # 用时间起步，重启后编号也不会重复
         self.next_user = int(time.time()) % 100_000_000 * 10  # 同理，否则新用户会继承 Redis 里旧用户的兴趣
         self.sessions, self.pending, self.waiting = {}, {}, {}
+        self.undecided = {}                 # 还在等反馈的曝光：编号 → [曝光时间, 有没有长播]
+        self.bots = []
         self.shown = np.zeros(len(self.r.videos))
         self.samples = deque()              # 最近的样本，算业务指标
         self.bot_arch, self.left = {}, {}   # 模拟用户分在哪组；离开时自己记下的总数，用来核对 Flink
         self.finished = {a: deque(maxlen=ARM_USERS) for a in ARCHITECTURES}  # 每组离开的用户：(条数, 长播, 秒)
         self.recent_sessions = deque()      # (离开时间, 秒)，算看板上的人均时长
         self.session_check = Counter()
-        self.to_learn = []
+        self.to_learn, self.trained_at, self.last_sample = [], time.time(), None
         self.trainers = {n: IncrementalTrainer(self.r.models[n], lr=1e-4) for n in DEEP}
         self.learned = {"version": 0, "samples": 0, "at": None, "ms": None}
         self.delays = {"action": deque(maxlen=200), "sample": deque(maxlen=200)}
@@ -142,18 +145,24 @@ class Engine:
             self.next_exposure += 1
             exposure = {"exposure_id": self.next_exposure, "user_id": user["id"], "video_id": int(self.r.videos[i]), "exposure_ms": now_ms()}
             self.shown[i] += 1
+            self.undecided[exposure["exposure_id"]] = [exposure["exposure_ms"], 0]
             # 存下打分那一刻的特征，等标签到了直接拿来训练，训练和线上就不会不一致
             self.pending[exposure["exposure_id"]] = (user["arch"], i, history, hour, session is None)
+        if session:  # 记下这次召回的结果，看板上换模型时，同一批候选能再排一遍
+            self.sessions[session]["last"] = {"channels": step["channels"], "history": history, "seen": list(user["seen"]), "hot": hot, "hour": hour}
         user["seen"].append(exposure["video_id"])
         self.produce("exposure", exposure)
         if session:
             interest = Counter(str(self.r.category[self.r.position[v]]) for v in history if v in self.r.position)
             self.trace(session, "redis", read_ms, {"key": f"user:{user['id']}:history", "history": history, "interest": dict(interest.most_common())})
-            self.trace(session, "recall", step["recall_ms"], {"pool": len(self.r.videos), "candidates": step["candidates"], "channels": step["channels"]})
-            self.trace(session, "rank", step["rank_ms"], {"arch": user["arch"], "arch_name": ARCHITECTURES[user["arch"]],
-                                                          "ranking": [{**x, **self.card(x["index"])} for x in step["ranking"]]})
+            picked = {name: [int(self.r.videos[i]) for i, c in step["channels"].items() if c == name] for name in CHANNELS}
+            self.trace(session, "recall", step["recall_ms"], {"pool": len(self.r.videos), "candidates": len(step["channels"]), "picked": picked})
+            self.trace(session, "rank", step["rank_ms"], self.ranking(user["arch"], step))
             self.trace(session, "show", 0, {**self.card(i), "moved": step["moved"], "exposure": exposure})
         return exposure, i
+
+    def ranking(self, arch, step):
+        return {"arch": arch, "arch_name": ARCHITECTURES[arch], "ranking": [{**x, **self.card(x["index"])} for x in step["ranking"]]}
 
     def card(self, i):
         row = self.r.pool.iloc[i]
@@ -198,6 +207,15 @@ class Engine:
             s["now"] = (exposure["exposure_id"], i)
         return self.card(i)
 
+    def switch(self, session, arch):
+        """换一个排序方法：刚才那批候选立刻重排一遍。人和候选都没变，变的只有模型。"""
+        s = self.sessions[session]
+        with s["lock"]:
+            s["user"]["arch"] = arch
+            with self.model_lock:
+                step = self.r.rank(arch, **s["last"])
+        return self.ranking(arch, step)
+
     def simulate(self, session):
         """让模拟用户决定当前视频看多久、点不点赞。"""
         s = self.sessions[session]
@@ -212,10 +230,11 @@ class Engine:
             self.next_user += 1
             user_id = self.next_user
             self.bot_arch[user_id] = arch
-        return {"id": user_id, "arch": arch, "seen": [], "ai": SimulatedUser(user_id, np.random.default_rng(), habits=self.r.habits), "until": time.time() + self.rng.random() * 5, "now": None}
+        return {"id": user_id, "arch": arch, "seen": [], "ai": SimulatedUser(user_id, np.random.default_rng(), habits=self.r.habits),
+                "until": time.time() + self.rng.random() * 5, "now": None, "watching": None}
 
     def bot_loop(self):
-        bots = [self.new_bot(k) for k in range(BOTS)]
+        bots = self.bots = [self.new_bot(k) for k in range(BOTS)]
         while self.running:
             for k, bot in enumerate(bots):
                 if time.time() < bot["until"]:
@@ -232,13 +251,14 @@ class Engine:
                         bot["until"] = time.time() + 0.4  # 留时间让 Flink 更新兴趣
                     continue
                 exposure, i = self.show_next(bot)
+                bot["watching"] = exposure["video_id"]
                 play, liked = bot["ai"].watch(self.r.category[i], self.r.base_rate[i], self.card(i)["seconds"])
                 bot["now"], bot["until"] = (exposure["exposure_id"], play, liked), time.time() + play / PLAY_SPEED
             time.sleep(0.02)
 
     # ---------- 读 Flink 的输出 ----------
     def consume_loop(self):
-        consumer, updated = stream.subscribe("user_action", "sample", "video_window", "user_session"), time.time()
+        consumer = stream.subscribe("user_action", "sample", "video_window", "user_session")
         while self.running:
             batch = stream.poll(consumer, timeout=0.03, limit=1000)
             windows = [row for topic, row in batch if topic == "video_window"]
@@ -251,12 +271,16 @@ class Engine:
                     self.on_sample(row)
                 elif topic == "user_session":
                     self.on_session(row)
-            if time.time() - updated >= UPDATE_SECONDS:
+            if time.time() - self.trained_at >= UPDATE_SECONDS:
                 self.update_models()
-                updated = time.time()
+                self.trained_at = time.time()
 
     def on_action(self, row):
         self.save_action(row)
+        if row["event"] == "long_view":
+            with self.lock:
+                if row["exposure_id"] in self.undecided:
+                    self.undecided[row["exposure_id"]][1] = 1
         delay = now_ms() - row["event_ms"]
         self.delays["action"].append(delay)
         if row["event"] == "leave" and row["exposure_id"] in self.waiting:
@@ -266,6 +290,9 @@ class Engine:
 
     def on_sample(self, row):
         self.delays["sample"].append(now_ms() - row["exposure_ms"])
+        self.last_sample = row
+        with self.lock:
+            self.undecided.pop(row["exposure_id"], None)
         known = self.pending.pop(row["exposure_id"], None)
         if not known:
             return  # 上一次运行留下的，或者重复的样本
@@ -306,6 +333,21 @@ class Engine:
                         "at": time.time(), "ms": round((time.perf_counter() - started) * 1000)}
 
     # ---------- 看板 ----------
+    def undecided_list(self, now):
+        """还在等反馈的曝光：[编号, 等了多少毫秒, 有没有长播]。"""
+        with self.lock:
+            return [[key, now - shown_ms, long_view] for key, (shown_ms, long_view) in self.undecided.items()]
+
+    def drop_stuck(self, now):
+        with self.lock:
+            for key in [k for k, (shown_ms, _) in self.undecided.items() if now - shown_ms > STUCK_SECONDS * 1000]:
+                del self.undecided[key]
+
+    def batch(self):
+        """正在攒的这一批样本，下次更新模型就用它。"""
+        rows = list(self.to_learn)
+        return {"n": len(rows), "long_view": sum(labels[1] for *_, labels in rows)}
+
     def clock_loop(self):
         last = 0
         while self.running:
@@ -313,6 +355,7 @@ class Engine:
             self.read_hot()
             self.history_line.append(self.sent["exposure"] - last)
             last = self.sent["exposure"]
+            self.drop_stuck(now_ms())
             # 迟迟等不到样本的曝光、迟迟等不到会话的用户，不能一直占着内存
             limit = self.next_exposure - 20_000
             with self.lock:
@@ -351,5 +394,8 @@ class Engine:
             "sessions": check,
             "hot": [{**self.card(i), "rate": float(self.hot[i])} for i in top],
             "model": {**self.learned, "ago": round(time.time() - self.learned["at"]) if self.learned["at"] else None},
+            "crowd": [bot["watching"] for bot in list(self.bots)],
+            "undecided": self.undecided_list(now_ms()), "sample": self.last_sample,
+            "batch": {**self.batch(), "age_ms": round((time.time() - self.trained_at) * 1000)},
             "errors": list(self.errors),
         }
